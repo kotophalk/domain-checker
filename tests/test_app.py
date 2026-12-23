@@ -194,6 +194,18 @@ class MiscRoutesTests(ServerTestCase):
         cta = body.split('id="cta">', 1)[1].split("</p>", 1)[0]
         self.assertIn("ТОПу Яндекса или Google", cta)
 
+    def test_copy_free_button_above_results(self):
+        """Кнопка массового копирования свободных доменов находится над списком результатов и скрыта до проверки."""
+        body = self.get("/")[2].decode()
+        btn_pos = body.find('id="copyFreeBtn"')
+        results_pos = body.find('id="results"')
+        self.assertGreater(btn_pos, 0)
+        self.assertGreater(results_pos, btn_pos)
+        self.assertIn("Забрать все свободные", body)
+        btn_tag = body[body.rfind("<button", 0, btn_pos):body.find("</button>", btn_pos) + len("</button>")]
+        self.assertIn('type="button"', btn_tag)
+        self.assertIn("hidden", btn_tag)
+
     def test_index_with_metrika_id_renders_counter(self):
         app.Config.METRIKA_ID = "12345678"
         try:

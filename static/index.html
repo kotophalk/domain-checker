@@ -26,8 +26,14 @@
         button { background: #3498db; color: white; border: none; padding: 12px 20px; font-size: 16px; cursor: pointer; border-radius: 4px; width: 100%; transition: background 0.3s; }
         button:hover { background: #2980b9; }
         button:disabled { background: #95a5a6; cursor: not-allowed; }
-        .summary { margin-top: 20px; font-size: 14px; color: #555; display: none; }
+        .results-bar { margin-top: 20px; display: none; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+        .results-bar.show { display: flex; }
+        .summary { font-size: 14px; color: #555; }
         .summary b { color: #27ae60; }
+        .copy-free-btn { width: auto; background: #e8f8f5; color: #196f3d; border: 1px solid #2ecc71; padding: 7px 14px; font-size: 13px; font-weight: 600; border-radius: 4px; transition: background 0.2s, color 0.2s, border-color 0.2s; }
+        .copy-free-btn:hover { background: #d1f2eb; color: #145a32; }
+        .copy-free-btn.copied, .copy-free-btn.copied:hover { background: #1e8449; border-color: #1e8449; color: #fff; }
+        .copy-free-btn[hidden] { display: none; }
         .results { margin-top: 12px; }
         .cta { margin-top: 20px; padding-top: 14px; border-top: 1px solid #ecf0f1; font-size: 14px; color: #7f8c8d; line-height: 1.5; display: none; }
         .cta a { color: #3498db; font-weight: 600; text-decoration: none; }
@@ -73,7 +79,10 @@
         <button id="checkBtn">Проверить</button>
         <div class="spinner" id="spinner"></div>
         <div class="banner" id="banner"></div>
-        <div class="summary" id="summary"></div>
+        <div class="results-bar" id="resultsBar">
+            <div class="summary" id="summary"></div>
+            <button type="button" class="copy-free-btn" id="copyFreeBtn" aria-live="polite" hidden>Забрать все свободные</button>
+        </div>
         <div class="results" id="results"></div>
         <p class="cta" id="cta">Нашли свободный домен под проект или сетку? Тексты для него — <a href="https://slovoprav.ru/?utm_source=svobodomen&amp;utm_medium=cta&amp;utm_campaign=ecosystem&amp;utm_content=after-result" rel="noopener">Словоправ: ТЗ по реальному ТОПу Яндекса или Google за 2–4 минуты →</a></p>
     </div>
@@ -98,16 +107,71 @@
             const btn = document.getElementById('checkBtn');
             const spinner = document.getElementById('spinner');
             const banner = document.getElementById('banner');
+            const resultsBar = document.getElementById('resultsBar');
             const summary = document.getElementById('summary');
+            const copyFreeBtn = document.getElementById('copyFreeBtn');
             const cta = document.getElementById('cta');
             const resultsDiv = document.getElementById('results');
+            const COPY_LABEL = 'Забрать все свободные';
             let maxDomains = 20;
+            let freeDomains = [];
+            let copyResetTimer = null;
 
             fetch('/api/limits').then(r => r.ok ? r.json() : null).then(j => {
                 if (j && Number.isInteger(j.max_domains) && j.max_domains > 0) maxDomains = j.max_domains;
             }).catch(() => {});
 
             function showBanner(text) { banner.textContent = text; banner.style.display = text ? 'block' : 'none'; }
+
+            function resetCopyButton() {
+                if (copyResetTimer) {
+                    clearTimeout(copyResetTimer);
+                    copyResetTimer = null;
+                }
+                copyFreeBtn.textContent = COPY_LABEL;
+                copyFreeBtn.classList.remove('copied');
+            }
+
+            async function copyText(text) {
+                if (navigator.clipboard && window.isSecureContext) {
+                    try {
+                        await navigator.clipboard.writeText(text);
+                        return true;
+                    } catch (e) {
+                        // Переходим к запасному способу копирования ниже
+                    }
+                }
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                const prevFocus = document.activeElement;
+                ta.select();
+                let ok = false;
+                try {
+                    ok = document.execCommand('copy');
+                } catch (e) {
+                    ok = false;
+                }
+                ta.remove();
+                if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+                return ok;
+            }
+
+            async function copyFreeDomains() {
+                if (freeDomains.length === 0) return;
+                const ok = await copyText(freeDomains.join('\n'));
+                if (ok) {
+                    resetCopyButton();
+                    copyFreeBtn.textContent = 'Скопировано (' + freeDomains.length + ')';
+                    copyFreeBtn.classList.add('copied');
+                    copyResetTimer = setTimeout(resetCopyButton, 2000);
+                } else {
+                    showBanner('Не удалось скопировать список в буфер обмена');
+                }
+            }
 
             function renderItem(item) {
                 const div = document.createElement('div');
@@ -170,8 +234,12 @@
                 btn.disabled = true;
                 spinner.style.display = 'block';
                 resultsDiv.textContent = '';
-                summary.style.display = 'none';
+                resultsBar.classList.remove('show');
+                copyFreeBtn.hidden = true;
+                resetCopyButton();
                 cta.style.display = 'none';
+                freeDomains = [];
+                const freeSeen = new Set();
                 let free = 0, taken = 0, errors = 0;
 
                 try {
@@ -193,7 +261,17 @@
                         }
                         data.forEach(item => {
                             renderItem(item);
-                            if (item.error) errors++; else if (item.free) free++; else taken++;
+                            if (item.error) {
+                                errors++;
+                            } else if (item.free) {
+                                free++;
+                                if (item.domain && !freeSeen.has(item.domain)) {
+                                    freeSeen.add(item.domain);
+                                    freeDomains.push(item.domain);
+                                }
+                            } else {
+                                taken++;
+                            }
                         });
                     }
                 } finally {
@@ -205,13 +283,15 @@
                         b.textContent = 'Свободно: ' + free;
                         summary.appendChild(b);
                         summary.appendChild(document.createTextNode(' · Занято: ' + taken + (errors ? ' · Ошибки: ' + errors : '')));
-                        summary.style.display = 'block';
+                        copyFreeBtn.hidden = freeDomains.length === 0;
+                        resultsBar.classList.add('show');
                         cta.style.display = 'block';
                     }
                 }
             }
 
             btn.addEventListener('click', checkDomains);
+            copyFreeBtn.addEventListener('click', copyFreeDomains);
             input.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) checkDomains(); });
         })();
     </script>
